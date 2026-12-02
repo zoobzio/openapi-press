@@ -1,6 +1,11 @@
-import { withRetry } from "@openapi-press/call";
+import { withRetry, withTimeout } from "@openapi-press/call";
 import type { Call } from "@openapi-press/call";
-import { NetworkError, NotFoundError, ServerError } from "@openapi-press/error";
+import {
+  NetworkError,
+  NotFoundError,
+  ServerError,
+  TimeoutError,
+} from "@openapi-press/error";
 import { defineSpec } from "@openapi-press/spec";
 import { describe, expect, it } from "vitest";
 
@@ -270,6 +275,18 @@ describe("makeClient", () => {
     const client = build({ fetch });
     await client.users.list({ signal: AbortSignal.abort() });
     expect(aborted).toBe(true);
+  });
+
+  it("aborts the request when a timeout runs out", async () => {
+    let signal: AbortSignal | undefined;
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      signal = new Request(input, init).signal;
+      return new Promise(() => {});
+    };
+    const client = build({ fetch });
+    const get = client.users.get.with(withTimeout(10));
+    await expect(get("42")).rejects.toBeInstanceOf(TimeoutError);
+    expect(signal?.aborted).toBe(true);
   });
 
   it("skips tree values that are neither descriptors nor namespaces", () => {

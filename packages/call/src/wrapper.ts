@@ -29,13 +29,14 @@ import type {
   CallKey,
   CallMeta,
   CircuitBreakerPolicy,
+  CircuitState,
   Handler,
   ReauthRequirement,
   Refresh,
   RetryPolicy,
   Wrapper,
 } from "./types";
-import { backoff, callKey } from "./util";
+import { backoff, callKey, circuitState, signalOf, withSignal } from "./util";
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {
@@ -71,15 +72,26 @@ export const withRetry =
 
 /**
  * Bounds the call to a time budget, rejecting with {@link TimeoutError} when
- * it runs out. The underlying work is not cancelled — pair with an abort
- * signal when the transport should stop too. Placed outside retry it bounds
- * the whole retried sequence; inside, each attempt.
+ * it runs out — and cancelling the work: the call is handed an abort signal
+ * in its trailing options, aborted when the budget runs out, so a transport
+ * that honors signals drops the request instead of leaving it running. A
+ * signal the caller passed still cancels the call; it is forwarded into the
+ * one handed down. Placed outside retry it bounds the whole retried
+ * sequence; inside, each attempt.
  */
 export const withTimeout =
   (ms: number): Wrapper =>
   (next, meta) =>
   (...args) =>
     new Promise((resolve, reject) => {
+      const controller = new AbortController();
+      const outer = signalOf(meta, args);
+      const forward = (): void => {
+        controller.abort(outer?.reason);
+      };
+      if (outer?.aborted) forward();
+      else outer?.addEventListener("abort", forward, { once: true });
+
       const timer = setTimeout(() => {
         reject(
           new TimeoutError({
@@ -88,14 +100,20 @@ export const withTimeout =
             path: meta.path,
           }),
         );
+        // After the rejection: what the cancelled work throws is ignored.
+        controller.abort();
       }, ms);
-      next(...args).then(
+      const settle = (): void => {
+        clearTimeout(timer);
+        outer?.removeEventListener("abort", forward);
+      };
+      next(...withSignal(meta, args, controller.signal)).then(
         (value) => {
-          clearTimeout(timer);
+          settle();
           resolve(value);
         },
         (error: unknown) => {
-          clearTimeout(timer);
+          settle();
           reject(error as Error);
         },
       );
@@ -186,6 +204,11 @@ export function withCache(
  * {@link CircuitOpenError} without reaching the handler. After `cooldownMs`
  * one probe call is let through — success closes the circuit, failure
  * reopens it.
+ *
+ * The wrapper keeps the circuit's state itself, so one instance is one
+ * breaker wherever it is applied, across endpoints and across clients. A
+ * client built with `circuit` in its config uses that state instead: its
+ * breakers count there, apart from every client not handed the same one.
  */
 export const withCircuitBreaker = (
   config: Partial<CircuitBreakerPolicy> = {},
@@ -194,39 +217,43 @@ export const withCircuitBreaker = (
     ...DEFAULT_CIRCUIT_BREAKER,
     ...config,
   };
-  let failures = 0;
-  let openedAt = 0;
-  let probing = false;
-  return (next, meta) =>
-    async (...args) => {
-      if (openedAt !== 0) {
-        if (Date.now() - openedAt < policy.cooldownMs || probing) {
+  const own = circuitState();
+  return <A extends unknown[], R>(
+    next: Handler<A, R>,
+    meta: CallMeta,
+    ctx: { circuit?: CircuitState },
+  ): Handler<A, R> => {
+    const state = ctx.circuit ?? own;
+    return async (...args) => {
+      if (state.openedAt !== 0) {
+        if (Date.now() - state.openedAt < policy.cooldownMs || state.probing) {
           throw new CircuitOpenError({
             message: `Circuit open for ${meta.method} ${meta.path}`,
             method: meta.method,
             path: meta.path,
           });
         }
-        probing = true;
+        state.probing = true;
       }
       try {
         const value = await next(...args);
-        failures = 0;
-        openedAt = 0;
-        probing = false;
+        state.failures = 0;
+        state.openedAt = 0;
+        state.probing = false;
         return value;
       } catch (error) {
-        const wasProbe = probing;
-        probing = false;
+        const wasProbe = state.probing;
+        state.probing = false;
         if (policy.on(error, meta)) {
-          failures++;
-          if (wasProbe || failures >= policy.failures) {
-            openedAt = Date.now();
+          state.failures++;
+          if (wasProbe || state.failures >= policy.failures) {
+            state.openedAt = Date.now();
           }
         }
         throw error;
       }
     };
+  };
 };
 
 /**

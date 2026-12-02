@@ -102,6 +102,20 @@ export interface CircuitBreakerPolicy {
   on: (error: unknown, meta: CallMeta) => boolean;
 }
 
+/**
+ * A circuit breaker's memory: what `withCircuitBreaker` counts and when it
+ * opened. Make one with `circuitState()`. A breaker keeps one of its own
+ * unless the client's config supplies one as `circuit`.
+ */
+export interface CircuitState {
+  /** Consecutive counted failures so far. */
+  failures: number;
+  /** When the circuit opened, as epoch ms; `0` while it is closed. */
+  openedAt: number;
+  /** Whether the probe call of an open circuit is in flight. */
+  probing: boolean;
+}
+
 /** A cached result. The envelope keeps a cached `undefined` distinct from a miss. */
 export interface CacheEntry {
   value: unknown;

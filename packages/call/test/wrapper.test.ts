@@ -18,7 +18,7 @@ import {
   withRetry,
   withTimeout,
 } from "../src/wrapper";
-import { memoryCache } from "../src/util";
+import { circuitState, memoryCache } from "../src/util";
 import { META, flaky } from "./fixture";
 
 const sleep = (ms: number): Promise<void> =>
@@ -72,6 +72,17 @@ describe("withRetry", () => {
     expect(calls).toBe(1);
   });
 
+  it("retries an attempt that timed out", async () => {
+    let calls = 0;
+    const call = defineCall(async () => {
+      calls++;
+      if (calls === 1) await sleep(50);
+      return "ok";
+    }, META).with(withRetry({ backoffMs: 1 }), withTimeout(10));
+    await expect(call()).resolves.toBe("ok");
+    expect(calls).toBe(2);
+  });
+
   it("accepts a custom predicate", async () => {
     let calls = 0;
     const call = defineCall(async () => {
@@ -110,6 +121,67 @@ describe("withTimeout", () => {
       throw new Error("own failure");
     }, META).with(withTimeout(1000));
     await expect(call()).rejects.toThrow("own failure");
+  });
+
+  it("aborts the work when the budget runs out", async () => {
+    let signal: AbortSignal | undefined;
+    const handler = (
+      _id: string,
+      options?: { signal?: AbortSignal },
+    ): Promise<string> => {
+      signal = options?.signal;
+      return new Promise(() => {});
+    };
+    const call = defineCall(handler, META).with(withTimeout(10));
+    await expect(call("42")).rejects.toBeInstanceOf(TimeoutError);
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("leaves the signal alone when the call beats the budget", async () => {
+    let signal: AbortSignal | undefined;
+    const call = defineCall(
+      async (_id: string, options?: { signal?: AbortSignal }) => {
+        signal = options?.signal;
+        return "fast";
+      },
+      META,
+    ).with(withTimeout(1000));
+    await expect(call("42")).resolves.toBe("fast");
+    expect(signal?.aborted).toBe(false);
+  });
+
+  it("keeps the caller's options and forwards the caller's abort", async () => {
+    let seen: { signal?: AbortSignal; query?: unknown } | undefined;
+    const caller = new AbortController();
+    const call = defineCall(
+      (_id: string, options?: { signal?: AbortSignal; query?: unknown }) => {
+        seen = options;
+        return new Promise<string>((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () => {
+            reject(options.signal?.reason as Error);
+          });
+        });
+      },
+      META,
+    ).with(withTimeout(1000));
+    const pending = call("42", { signal: caller.signal, query: { a: 1 } });
+    caller.abort(new Error("caller gave up"));
+    await expect(pending).rejects.toThrow("caller gave up");
+    expect(seen?.query).toEqual({ a: 1 });
+    expect(seen?.signal?.aborted).toBe(true);
+  });
+
+  it("hands down an aborted signal when the caller's already is", async () => {
+    let signal: AbortSignal | undefined;
+    const call = defineCall(
+      async (_id: string, options?: { signal?: AbortSignal }) => {
+        signal = options?.signal;
+        return "ok";
+      },
+      META,
+    ).with(withTimeout(1000));
+    await call("42", { signal: AbortSignal.abort() });
+    expect(signal?.aborted).toBe(true);
   });
 
   it("bounds the whole retried sequence when placed outside retry", async () => {
@@ -394,6 +466,54 @@ describe("withCircuitBreaker", () => {
     }).with(breaker);
     await expect(failing()).rejects.toBeInstanceOf(ServerError);
     await expect(healthy()).rejects.toBeInstanceOf(CircuitOpenError);
+  });
+
+  it("shares state across clients when their config supplies none", async () => {
+    const breaker = withCircuitBreaker({ failures: 1, cooldownMs: 1000 });
+    const failing = defineCall(
+      async () => {
+        throw serverError();
+      },
+      META,
+      {},
+    ).with(breaker);
+    const other = defineCall(async () => "ok", META, {}).with(breaker);
+    await expect(failing()).rejects.toBeInstanceOf(ServerError);
+    await expect(other()).rejects.toBeInstanceOf(CircuitOpenError);
+  });
+
+  it("keeps a client with a circuit of its own apart", async () => {
+    const breaker = withCircuitBreaker({ failures: 1, cooldownMs: 1000 });
+    const circuit = circuitState();
+    const failing = defineCall(
+      async () => {
+        throw serverError();
+      },
+      META,
+      { circuit },
+    ).with(breaker);
+    const shared = defineCall(async () => "ok", META, {}).with(breaker);
+    await expect(failing()).rejects.toBeInstanceOf(ServerError);
+    await expect(failing()).rejects.toBeInstanceOf(CircuitOpenError);
+    await expect(shared()).resolves.toBe("ok");
+    expect(circuit.failures).toBe(1);
+    expect(circuit.openedAt).not.toBe(0);
+  });
+
+  it("trips clients handed the same circuit together", async () => {
+    const circuit = circuitState();
+    const failing = defineCall(
+      async () => {
+        throw serverError();
+      },
+      META,
+      { circuit },
+    ).with(withCircuitBreaker({ failures: 1, cooldownMs: 1000 }));
+    const other = defineCall(async () => "ok", META, { circuit }).with(
+      withCircuitBreaker({ failures: 1, cooldownMs: 1000 }),
+    );
+    await expect(failing()).rejects.toBeInstanceOf(ServerError);
+    await expect(other()).rejects.toBeInstanceOf(CircuitOpenError);
   });
 });
 

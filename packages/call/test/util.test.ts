@@ -28,11 +28,11 @@ describe("isTransient", () => {
       true,
     );
     expect(isTransient(new NetworkError(init))).toBe(true);
+    expect(isTransient(new TimeoutError(init))).toBe(true);
   });
 
   it("rejects caller intent and definitive responses", () => {
     expect(isTransient(new AbortError(init))).toBe(false);
-    expect(isTransient(new TimeoutError(init))).toBe(false);
     expect(isTransient(new NotFoundError({ ...httpInit, status: 404 }))).toBe(
       false,
     );

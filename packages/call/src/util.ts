@@ -7,6 +7,7 @@ import {
   NetworkError,
   RateLimitError,
   ServerError,
+  TimeoutError,
 } from "@openapi-press/error";
 
 import type {
@@ -14,18 +15,26 @@ import type {
   CacheEntry,
   CacheStore,
   CallKey,
+  CallMeta,
+  CircuitState,
   RetryPolicy,
 } from "./types";
 
 /**
  * Whether an error is worth retrying on its face: the server failed, asked
- * for backpressure, or was never reached. Everything else — including aborts
- * and timeouts, which reflect the caller's own intent — is final.
+ * for backpressure, was never reached, or did not answer within the budget
+ * `withTimeout` gave it. Everything else — including aborts, which are the
+ * caller's own intent — is final.
+ *
+ * A timeout only reaches a retry that sits outside it, where the budget is
+ * each attempt's; a timeout outside the retry bounds the whole sequence and
+ * is never seen by it.
  */
 export const isTransient = (error: unknown): boolean =>
   error instanceof ServerError ||
   error instanceof RateLimitError ||
-  error instanceof NetworkError;
+  error instanceof NetworkError ||
+  error instanceof TimeoutError;
 
 /** Exponential backoff delay in ms for the Nth retry (1-based). */
 export const backoff = (policy: RetryPolicy, retry: number): number =>
@@ -38,6 +47,39 @@ export const backoff = (policy: RetryPolicy, retry: number): number =>
  */
 export const callKey: CallKey = (meta, args) =>
   `${meta.method} ${meta.path} ${JSON.stringify(args)}`;
+
+/**
+ * The invocation's args with `signal` in its trailing options, for wrappers
+ * that cancel what they wrap. A call takes one positional arg per `{param}`
+ * of its path and then an options object, so that is where the signal goes:
+ * options already there are kept, and created when the caller passed none.
+ * Replaces any signal the options carry — forward that one into yours first
+ * if both should cancel the call.
+ */
+export const withSignal = <A extends unknown[]>(
+  meta: CallMeta,
+  args: A,
+  signal: AbortSignal,
+): A => {
+  const index = meta.path.match(/\{[^}]+\}/g)?.length ?? 0;
+  const next: unknown[] = [...args];
+  const options: unknown = next[index];
+  next[index] = {
+    ...(typeof options === "object" && options !== null ? options : {}),
+    signal,
+  };
+  return next as A;
+};
+
+/** The abort signal an invocation's trailing options carry, if any. */
+export const signalOf = (
+  meta: CallMeta,
+  args: unknown[],
+): AbortSignal | undefined => {
+  const index = meta.path.match(/\{[^}]+\}/g)?.length ?? 0;
+  const options = args[index] as { signal?: unknown } | null | undefined;
+  return options?.signal instanceof AbortSignal ? options.signal : undefined;
+};
 
 /**
  * The keys `wrappers` require that `ctx` does not supply, deduplicated. Only
@@ -57,6 +99,18 @@ export const missingRequirements = (
   }
   return [...missing];
 };
+
+/**
+ * A closed circuit, for `withCircuitBreaker` to keep its count in. Whoever
+ * holds the state decides who shares the breaker: hand the same one to
+ * several clients as `circuit` and they trip together; hand a client a fresh
+ * one and it stands apart from every other.
+ */
+export const circuitState = (): CircuitState => ({
+  failures: 0,
+  openedAt: 0,
+  probing: false,
+});
 
 /**
  * An in-process {@link CacheStore}. State lives as long as the store does, and

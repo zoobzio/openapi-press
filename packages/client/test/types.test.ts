@@ -6,7 +6,11 @@ import type {
   BoundMethod,
   CallConfig,
   CallOptions,
+  ClientConfig,
+  ClientOf,
+  ConfigOf,
   OptionsArg,
+  Press,
 } from "../src/types";
 import type { User, paths } from "./fixture";
 
@@ -88,6 +92,21 @@ describe("Bound", () => {
     >();
     expectTypeOf<Client["users"]["accounts"]["unlink"]>().toEqualTypeOf<
       BoundMethod<paths, "delete", "/users/{user_id}/accounts/{account_id}">
+    >();
+  });
+});
+
+describe("ConfigOf / ClientOf", () => {
+  it("reads the config and the client off a Press", () => {
+    type Plain = Press<{ ping: () => void }>;
+    expectTypeOf<ConfigOf<Plain>>().toEqualTypeOf<ClientConfig>();
+    expectTypeOf<ClientOf<Plain>>().toEqualTypeOf<{ ping: () => void }>();
+  });
+
+  it("carries what the Press requires", () => {
+    type Demanding = Press<object, { token: string }>;
+    expectTypeOf<ConfigOf<Demanding>>().toEqualTypeOf<
+      ClientConfig & { token: string }
     >();
   });
 });

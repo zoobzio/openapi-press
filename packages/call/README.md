@@ -130,7 +130,11 @@ the shipped wrappers.
   from 200ms. Every field is overridable, including the `on(error, meta)`
   predicate.
 - `withTimeout(ms)` — bounds the call to a time budget, rejecting with
-  `TimeoutError`. Does not cancel the underlying work.
+  `TimeoutError` and aborting the call through a signal in its trailing
+  options, so the request is dropped rather than left running.
+- `withSignal(meta, args, signal)` / `signalOf(meta, args)` — write and read
+  the abort signal in an invocation's trailing options, for wrappers of your
+  own that cancel what they wrap.
 - `withDedupe(key?)` — shares one in-flight promise among identical
   concurrent calls from the same client; clients never share one.
 - `withCache(ttlMs, { key?, store? })` — memoizes successful results for a
@@ -140,19 +144,26 @@ the shipped wrappers.
   one per app in a browser, one per request on a server acting for many
   users.
 - `withCircuitBreaker(config?)` — fails fast with `CircuitOpenError` after
-  consecutive counted failures; probes after the cooldown.
+  consecutive counted failures; probes after the cooldown. One instance is
+  one breaker wherever it is applied; a client whose config supplies
+  `circuit` counts there instead.
+- `circuitState()` — a closed circuit to hand a client as `circuit`: a fresh
+  one isolates the client's breakers, a shared one makes clients trip
+  together.
 - `withFallback(fn)` — resolves with `fn(error, meta)` instead of throwing.
 - `withReauth(refresh?)` — on `UnauthorizedError`, runs the refresh once and
   replays the call. Requires `refresh` unless given one.
 - `missingRequirements(wrappers, ctx)` — the required keys a config does not
   supply.
 - `isTransient(error)` — the default retry/breaker predicate
-  (`ServerError` / `RateLimitError` / `NetworkError`), exported for reuse.
+  (`ServerError` / `RateLimitError` / `NetworkError` / `TimeoutError`),
+  exported for reuse.
 - `backoff(policy, retry)` — the exponential delay arithmetic.
 - `callKey(meta, args)` — the default invocation key for dedupe/cache.
 - `DEFAULT_RETRY` / `DEFAULT_CIRCUIT_BREAKER` — the built-in policies.
 - `Call` / `Handler` / `Wrapper` / `AnyWrapper` / `CallMeta` / `CallKey` /
-  `RetryPolicy` / `CircuitBreakerPolicy` — the contract types.
+  `RetryPolicy` / `CircuitBreakerPolicy` / `CircuitState` — the contract
+  types.
 - `RequirementOf` / `Requirements` / `CacheRequirement` /
   `ReauthRequirement` / `CacheStore` / `CacheEntry` / `CacheOptions` /
   `Refresh` — the requirement types.

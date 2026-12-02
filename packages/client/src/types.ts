@@ -13,6 +13,7 @@
 import type {
   AnyWrapper,
   Call,
+  CircuitState,
   Requirements,
   Wrapper,
 } from "@openapi-press/call";
@@ -88,6 +89,14 @@ export interface ClientConfig {
   mapError?: (error: PressError) => unknown;
   /** Observability hooks. */
   hooks?: Hooks;
+  /**
+   * Where this client's circuit breakers keep their state. Left out, each
+   * `withCircuitBreaker` instance keeps its own, shared by every client it is
+   * bound into. Supplied, the client's breakers count here instead: pass a
+   * fresh `circuitState()` to stand apart, or one state to several clients to
+   * have them trip together.
+   */
+  circuit?: CircuitState;
 }
 
 /** Per-call configuration, merged over {@link ClientConfig} (the call wins). */
@@ -240,6 +249,18 @@ export interface ClientBuilder<Paths extends object> {
 export type Press<T, Req extends object = object> = (
   ...config: ConfigArg<Req>
 ) => T;
+
+/**
+ * The config a {@link Press} is called with, requirements included:
+ *
+ *     export type SdkConfig = ConfigOf<typeof createSdk>;
+ */
+export type ConfigOf<P extends (...config: never[]) => unknown> = NonNullable<
+  Parameters<P>[0]
+>;
+
+/** The client a {@link Press} makes. */
+export type ClientOf<P extends (...config: never[]) => unknown> = ReturnType<P>;
 
 /** The spec-bound authoring kit produced by {@link definePress}. */
 export interface PressBuilder<Paths extends object> {
