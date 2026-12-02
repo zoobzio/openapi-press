@@ -1,5 +1,15 @@
 # openapi-press
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [[`15d69b8`](https://github.com/zoobzio/openapi-press/commit/15d69b8a271b0be2d993b97d9c52dcea58e2da98)]:
+  - @openapi-press/call@0.1.2
+  - @openapi-press/client@0.1.2
+  - @openapi-press/spec@0.1.2
+  - @openapi-press/error@0.1.2
+
 ## 0.1.1
 
 ### Patch Changes
