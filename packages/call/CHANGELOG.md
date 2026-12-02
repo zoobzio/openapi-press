@@ -1,5 +1,22 @@
 # @openapi-press/call
 
+## 0.1.3
+
+### Patch Changes
+
+- [`b2639ed`](https://github.com/zoobzio/openapi-press/commit/b2639ed8875b8324ac5f051422c4a7f42ee06242) Thanks [@zoobzio](https://github.com/zoobzio)! - A client can be given its own circuit breaker state: `circuit` in the client config, made with `circuitState()`. Left out, a `withCircuitBreaker` instance keeps its own state as before, shared by every client it is bound into; supplied, that client's breakers count there instead. An SDK that shares one breaker across the process no longer needs a second factory to get an isolated one for a test.
+
+  `isTransient` now accepts `TimeoutError`, so the default retry and circuit breaker policies count an attempt that ran out of the budget `withTimeout` gave it. A timeout placed outside the retry still bounds the whole sequence. Pass your own `on` to keep timeouts final.
+
+  `ConfigOf<typeof createSdk>` and `ClientOf<typeof createSdk>` read the config and the client types off a `Press`.
+
+  `withTimeout` now cancels what it bounds: the call is handed an abort signal in its trailing options, aborted when the budget runs out, so the request is dropped instead of running on unobserved. A signal the caller passed still cancels the call. The abandoned attempt surfaces to `hooks.onError` as an `AbortError`. `withSignal` and `signalOf` are exported for wrappers that cancel in the same way.
+
+- [`e3657b1`](https://github.com/zoobzio/openapi-press/commit/e3657b1e96747ea6072141eebfef23c807ec3cb2) Thanks [@zoobzio](https://github.com/zoobzio)! - Build with obuild instead of unbuild. Type declarations now ship as `.d.mts` only; the `types` field and every `exports` entry point at the new files, so imports through the package entry points are unaffected.
+
+- Updated dependencies [[`e3657b1`](https://github.com/zoobzio/openapi-press/commit/e3657b1e96747ea6072141eebfef23c807ec3cb2)]:
+  - @openapi-press/error@0.1.3
+
 ## 0.1.2
 
 ### Patch Changes
