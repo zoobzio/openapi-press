@@ -20,6 +20,7 @@ import type { PressError } from "@openapi-press/error";
 import type {
   OpData,
   OpDescriptor,
+  BodyMediaType,
   OpOptions,
   Operation,
   PathArgs,
@@ -27,7 +28,11 @@ import type {
   PathParamObject,
   PathsWithMethod,
 } from "@openapi-press/spec";
-import type { HttpMethod, RequiredKeysOf } from "openapi-typescript-helpers";
+import type {
+  HttpMethod,
+  MediaType,
+  RequiredKeysOf,
+} from "openapi-typescript-helpers";
 
 /** Structured logger. All fields are optional metadata bags. */
 export interface Logger {
@@ -95,19 +100,24 @@ export interface CallConfig {
 
 /**
  * Everything a call accepts in its trailing options argument: the input the
- * spec admits (query, body) plus per-call configuration.
+ * spec admits (query, body) plus per-call configuration. `C` is the body's
+ * media type, when the descriptor declared one.
  */
-export type CallOptions<Op> = OpOptions<Op> & CallConfig;
+export type CallOptions<Op, C extends MediaType = MediaType> = OpOptions<
+  Op,
+  C
+> &
+  CallConfig;
 
 /**
  * The trailing options as a (possibly optional) argument tuple. It is required
  * only when the operation has a required body or required query; otherwise the
  * caller may omit it entirely.
  */
-export type OptionsArg<Op> =
-  RequiredKeysOf<CallOptions<Op>> extends never
-    ? [options?: CallOptions<Op>]
-    : [options: CallOptions<Op>];
+export type OptionsArg<Op, C extends MediaType = MediaType> =
+  RequiredKeysOf<CallOptions<Op, C>> extends never
+    ? [options?: CallOptions<Op, C>]
+    : [options: CallOptions<Op, C>];
 
 /**
  * The instrumented callable a descriptor becomes: positional path params
@@ -115,12 +125,17 @@ export type OptionsArg<Op> =
  * the success payload directly (errors are thrown from the `@openapi-press/error`
  * hierarchy). As a {@link Call}, it carries `.with` for wrapping.
  */
-export type BoundMethod<Paths, M extends HttpMethod, P extends string> =
+export type BoundMethod<
+  Paths,
+  M extends HttpMethod,
+  P extends string,
+  C extends MediaType = MediaType,
+> =
   Operation<Paths, M, P> extends infer Op
     ? Call<
         [
           ...PathArgs<PathParamNames<P>, PathParamObject<Op>>,
-          ...OptionsArg<Op>,
+          ...OptionsArg<Op, C>,
         ],
         OpData<Op>
       >
@@ -132,8 +147,8 @@ export type BoundMethod<Paths, M extends HttpMethod, P extends string> =
  * branches recurse.
  */
 export type Bound<Paths, T> =
-  T extends OpDescriptor<infer M, infer P>
-    ? BoundMethod<Paths, M, P>
+  T extends OpDescriptor<infer M, infer P, infer C>
+    ? BoundMethod<Paths, M, P, C>
     : { [K in keyof T]: Bound<Paths, T[K]> };
 
 /** A bound method's runtime signature: positional path args then options. */
@@ -141,7 +156,8 @@ export type BoundFn = (...args: unknown[]) => Promise<unknown>;
 
 /** Runtime handle binding descriptors to live calls. */
 export interface Runtime {
-  method(method: string, path: string): BoundFn;
+  /** `contentType` is the media type the body is encoded as; JSON if omitted. */
+  method(method: string, path: string, contentType?: string): BoundFn;
 }
 
 /**
@@ -151,18 +167,20 @@ export interface Runtime {
  * an earlier one. Whatever is declared here is bound into every client built
  * from the descriptor, inside anything a consumer adds afterwards.
  *
- * `Req` accumulates what the wrappers require of the client's config.
+ * `Req` accumulates what the wrappers require of the client's config; `C` is
+ * the request body's media type, when the descriptor declares one.
  */
 export interface PressOp<
   M extends HttpMethod = HttpMethod,
   P extends string = string,
   Req extends object = object,
-> extends OpDescriptor<M, P> {
+  C extends MediaType = MediaType,
+> extends OpDescriptor<M, P, C> {
   /** The declared wrappers, outermost first. */
   readonly wrappers: readonly Wrapper<Req>[];
   with<W extends AnyWrapper[]>(
     ...wrappers: W
-  ): PressOp<M, P, Req & Requirements<W>>;
+  ): PressOp<M, P, Req & Requirements<W>, C>;
 }
 
 /** Collapses a union into the intersection of its members; `object` if empty. */
@@ -230,6 +248,16 @@ export interface PressBuilder<Paths extends object> {
     method: M,
     path: P,
   ): PressOp<M, P>;
+  /** Declares the request body's media type: one the operation lists. */
+  op<
+    M extends HttpMethod,
+    P extends PathsWithMethod<Paths, M> & string,
+    C extends BodyMediaType<Operation<Paths, M, P>>,
+  >(
+    method: M,
+    path: P,
+    contentType: C,
+  ): PressOp<M, P, object, C>;
   /** Captures a namespace tree into a {@link Press}. */
   client<Tree extends object>(
     tree: Tree,

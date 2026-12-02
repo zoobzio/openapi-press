@@ -41,8 +41,10 @@ export const users = {
 ## API
 
 - `defineSpec<Paths>()` — binds a generated `paths` type; returns a
-  `SpecBuilder` whose `op(method, path)` produces spec-checked descriptors.
-- `makeOp(method, path)` — creates a branded descriptor without spec
+  `SpecBuilder` whose `op(method, path, contentType?)` produces spec-checked
+  descriptors. `contentType` declares the media type the request body is
+  sent as — one the operation lists — for bodies that are not JSON.
+- `makeOp(method, path, contentType?)` — creates a branded descriptor without spec
   checking; the machine-facing counterpart to `defineSpec`.
 - `isOp(value)` — whether a value is a branded descriptor (a leaf, as
   opposed to a namespace branch).
@@ -51,7 +53,10 @@ export const users = {
 - `PathParamNames<P>` / `PathParamObject<Op>` / `PathArgs<Names, PP>` — the
   `{param}` grammar at the type level: template names, their declared types,
   and the positional tuple they form.
-- `QueryOption<Op>` / `BodyOption<Op>` / `OpOptions<Op>` — the input an
+- `QueryOption<Op>` / `BodyOption<Op, C>` / `OpOptions<Op, C>` — the input an
   operation admits beyond path params, with optionality derived from the
-  spec.
+  spec. `C` narrows the body to one declared media type.
+- `BodyContent<Op>` / `BodyMediaType<Op>` / `BodyInput<C, B>` — a request
+  body's media types, and what a caller passes for one of them (a multipart
+  form takes a `Blob` wherever the spec says string).
 - `OpData<Op>` — the success (2xx) JSON payload an operation resolves to.

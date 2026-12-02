@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, it } from "vitest";
 
 import type {
+  BodyMediaType,
   BodyOption,
   OpData,
   OpOptions,
@@ -124,6 +125,50 @@ describe("BodyOption", () => {
   it("vanishes when the operation has no body", () => {
     type Op = Operation<paths, "get", "/users">;
     expectTypeOf<BodyOption<Op>>().toBeUnknown();
+  });
+
+  it("is every declared media type's schema while none is chosen", () => {
+    type Op = Operation<paths, "put", "/users/{user_id}/avatar">;
+    expectTypeOf<BodyOption<Op>>().toEqualTypeOf<{
+      body: { file: string; caption?: string } | { url: string };
+    }>();
+  });
+
+  it("narrows to the declared media type's schema", () => {
+    type Op = Operation<paths, "put", "/users/{user_id}/avatar">;
+    expectTypeOf<BodyOption<Op, "application/json">>().toEqualTypeOf<{
+      body: { url: string };
+    }>();
+  });
+
+  it("takes URLSearchParams in place of a URL-encoded form's fields", () => {
+    type Op = Operation<paths, "post", "/token">;
+    expectTypeOf<
+      BodyOption<Op, "application/x-www-form-urlencoded">
+    >().toEqualTypeOf<{
+      body: { grant_type: string; scope?: string[] } | URLSearchParams;
+    }>();
+  });
+
+  it("takes a Blob in a multipart form's string fields, or FormData", () => {
+    type Op = Operation<paths, "put", "/users/{user_id}/avatar">;
+    expectTypeOf<BodyOption<Op, "multipart/form-data">>().toEqualTypeOf<{
+      body: { file: string | Blob; caption?: string | Blob } | FormData;
+    }>();
+  });
+});
+
+describe("BodyMediaType", () => {
+  it("lists the media types the request body declares", () => {
+    type Op = Operation<paths, "put", "/users/{user_id}/avatar">;
+    expectTypeOf<BodyMediaType<Op>>().toEqualTypeOf<
+      "multipart/form-data" | "application/json"
+    >();
+  });
+
+  it("is never when the operation has no body", () => {
+    type Op = Operation<paths, "get", "/users">;
+    expectTypeOf<BodyMediaType<Op>>().toBeNever();
   });
 });
 

@@ -8,6 +8,13 @@ describe("makeOp", () => {
     const op = makeOp("get", "/users/{user_id}");
     expect(op.method).toBe("get");
     expect(op.path).toBe("/users/{user_id}");
+    expect("contentType" in op).toBe(false);
+  });
+
+  it("carries the body's media type when one is declared", () => {
+    const op = makeOp("post", "/token", "application/x-www-form-urlencoded");
+    expect(op.contentType).toBe("application/x-www-form-urlencoded");
+    expect(isOp(op)).toBe(true);
   });
 });
 

@@ -83,6 +83,50 @@ describe("definePress", () => {
     expect(isOp(press.op("get", "/users"))).toBe(true);
   });
 
+  it("declares a body's media type through op, keeping .with", async () => {
+    const token = press.op(
+      "post",
+      "/token",
+      "application/x-www-form-urlencoded",
+    );
+    expect(token.contentType).toBe("application/x-www-form-urlencoded");
+    expect(token.with().contentType).toBe("application/x-www-form-urlencoded");
+    // @ts-expect-error — /token takes a URL-encoded form, not multipart
+    void (() => press.op("post", "/token", "multipart/form-data"));
+
+    const { fetch, requests } = makeFetch(() =>
+      jsonResponse(200, { access_token: "t" }),
+    );
+    const api = press.client({
+      token,
+      avatar: press
+        .op("put", "/users/{user_id}/avatar", "multipart/form-data")
+        .with(),
+    })({ baseUrl: "https://api.test", fetch });
+
+    expectTypeOf(api.token)
+      .parameter(0)
+      .toEqualTypeOf<
+        CallOptions<
+          Operation<paths, "post", "/token">,
+          "application/x-www-form-urlencoded"
+        >
+      >();
+    expectTypeOf(api.avatar)
+      .parameter(1)
+      .toHaveProperty("body")
+      .toEqualTypeOf<
+        { file: string | Blob; caption?: string | Blob } | FormData
+      >();
+    // @ts-expect-error — the JSON variant's body is not this descriptor's
+    void (() => api.avatar("u1", { body: { url: "https://x.test" } }));
+
+    await expect(
+      api.token({ body: { grant_type: "client_credentials" } }),
+    ).resolves.toEqual({ access_token: "t" });
+    expect(requests[0]?.body).toBe("grant_type=client_credentials");
+  });
+
   it("captures a tree into a config-accepting factory", async () => {
     const { fetch, requests } = makeFetch(() =>
       jsonResponse(200, { id: "u1", name: "Ada" }),

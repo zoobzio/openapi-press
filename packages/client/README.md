@@ -79,6 +79,33 @@ const api = createApi({
 const uncached = createApi({ baseUrl, cache: false, refresh });
 ```
 
+Request bodies are sent as JSON unless the descriptor says otherwise. When
+the API takes a form, name the media type as `op`'s third argument — it must
+be one the operation's `requestBody` lists, and it selects that media type's
+schema as the body's type:
+
+```ts
+export const createApi = client({
+  auth: {
+    token: op("post", "/token", "application/x-www-form-urlencoded"),
+  },
+  users: {
+    setAvatar: op("put", "/users/{user_id}/avatar", "multipart/form-data"),
+  },
+});
+
+await api.auth.token({ body: { grant_type: "client_credentials" } });
+await api.users.setAvatar("user-123", { body: { file, caption: "me" } });
+```
+
+Fields are encoded the way OpenAPI describes by default: an array repeats
+its name once per item, `undefined` and `null` are left out, and a nested
+object is written as JSON. A multipart body takes a `Blob` or `File` in any
+field the spec types as a string (openapi-typescript types binary fields that
+way) and sends it as a file part. Either form type also accepts a ready-made
+`URLSearchParams` / `FormData`. Any other declared media type is sent as
+given — or as JSON, if it is a JSON type — under that `Content-Type`.
+
 A consumer's own `.with` wraps outside the author's, so stacking the same
 behavior multiplies it: a consumer `withRetry` over an author `withRetry`
 retries each of the author's sequences.
@@ -96,8 +123,9 @@ const getUser = api.users.get.with(retry, withTimeout(5000));
 
 ## API
 
-- `definePress<Paths>()` — the authoring kit: `op` for spec-checked
-  descriptors that take wrappers through `.with`, `client(tree)` to capture a
+- `definePress<Paths>()` — the authoring kit: `op(method, path,
+contentType?)` for spec-checked descriptors that take wrappers through
+  `.with`, `client(tree)` to capture a
   tree into a `Press<T, Req>` — the config-accepting client factory
   integrations consume.
 - `defineClient<Paths>()` — binds a generated `paths` type; returns a
@@ -108,6 +136,8 @@ const getUser = api.users.get.with(retry, withTimeout(5000));
   tree's wrappers require config that is missing.
 - `makePressOp(descriptor)` — gives a plain descriptor the `.with`
   combinator.
+- `serializeBody(body, contentType)` — encodes a request body as a media
+  type, as the transport does for a descriptor that declares one.
 - `PressOp<M, P, Req>` / `TreeRequirements<Tree>` / `PressConfig<Req>` /
   `ConfigArg<Req>` — the requirement plumbing between descriptors and the
   Press.

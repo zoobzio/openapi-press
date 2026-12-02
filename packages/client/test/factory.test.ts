@@ -16,10 +16,13 @@ const tree = {
     list: op("get", "/users"),
     get: op("get", "/users/{user_id}"),
     create: op("post", "/users"),
+    setAvatar: op("put", "/users/{user_id}/avatar", "multipart/form-data"),
+    setAvatarUrl: op("put", "/users/{user_id}/avatar", "application/json"),
     accounts: {
       unlink: op("delete", "/users/{user_id}/accounts/{account_id}"),
     },
   },
+  token: op("post", "/token", "application/x-www-form-urlencoded"),
 };
 
 /** The bound tree as the factory produces it, before the typed layer. */
@@ -29,8 +32,11 @@ interface TestClient {
     list: Fn;
     get: Fn;
     create: Fn;
+    setAvatar: Fn;
+    setAvatarUrl: Fn;
     accounts: { unlink: Fn };
   };
+  token: Fn;
 }
 
 const build = (config: ClientConfig): TestClient =>
@@ -86,6 +92,74 @@ describe("makeClient", () => {
     expect(created).toEqual({ id: "u2", name: "Grace" });
     expect(requests[0]?.method).toBe("POST");
     expect(requests[0]?.body).toBe(JSON.stringify({ name: "Grace" }));
+  });
+
+  it("labels an undeclared body as JSON", async () => {
+    const { fetch, requests } = makeFetch(() => jsonResponse(201, {}));
+    await build({ fetch }).users.create({ body: { name: "Grace" } });
+    expect(requests[0]?.headers.get("content-type")).toBe("application/json");
+  });
+
+  it("sends a body declared as a URL-encoded form as form fields", async () => {
+    const { fetch, requests } = makeFetch(() =>
+      jsonResponse(200, { access_token: "t" }),
+    );
+    const client = build({ fetch });
+    await client.token({
+      body: { grant_type: "client_credentials", scope: ["read", "write"] },
+    });
+    expect(requests[0]?.headers.get("content-type")).toBe(
+      "application/x-www-form-urlencoded",
+    );
+    expect(requests[0]?.body).toBe(
+      "grant_type=client_credentials&scope=read&scope=write",
+    );
+  });
+
+  it("sends a body declared as multipart as form data with file parts", async () => {
+    let form: FormData | undefined;
+    const { fetch, requests } = makeFetch(async (request) => {
+      form = await request.formData();
+      return jsonResponse(200, { id: "u1", name: "Ada" });
+    });
+    const client = build({ fetch });
+    const file = new Blob(["png-bytes"], { type: "image/png" });
+    await client.users.setAvatar("u1", { body: { file, caption: "me" } });
+    // fetch writes the header itself: it carries the boundary.
+    expect(requests[0]?.headers.get("content-type")).toMatch(
+      /^multipart\/form-data; boundary=/,
+    );
+    expect(form?.get("caption")).toBe("me");
+    const part = form?.get("file");
+    expect(part).toBeInstanceOf(Blob);
+    expect((part as Blob).type).toBe("image/png");
+    await expect((part as Blob).text()).resolves.toBe("png-bytes");
+  });
+
+  it("encodes the same endpoint by whichever media type was declared", async () => {
+    const { fetch, requests } = makeFetch(() =>
+      jsonResponse(200, { id: "u1", name: "Ada" }),
+    );
+    const client = build({ fetch });
+    await client.users.setAvatarUrl("u1", { body: { url: "https://x.test" } });
+    expect(requests[0]?.headers.get("content-type")).toBe("application/json");
+    expect(requests[0]?.body).toBe(JSON.stringify({ url: "https://x.test" }));
+  });
+
+  it("keeps a content type the caller set on the call", async () => {
+    const { fetch, requests } = makeFetch(() => jsonResponse(200, {}));
+    const client = build({ fetch, headers: { "x-client": "1" } });
+    await client.token({
+      body: { grant_type: "password" },
+      headers: {
+        "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+      },
+    });
+    expect(requests[0]?.headers.get("content-type")).toBe(
+      "application/x-www-form-urlencoded; charset=utf-8",
+    );
+    expect(requests[0]?.headers.get("x-client")).toBe("1");
+    expect(requests[0]?.body).toBe("grant_type=password");
   });
 
   it("merges call headers over client headers", async () => {

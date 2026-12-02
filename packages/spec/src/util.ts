@@ -5,17 +5,28 @@
  * template means; they are tested against each other.
  */
 
-import type { HttpMethod } from "openapi-typescript-helpers";
+import type { HttpMethod, MediaType } from "openapi-typescript-helpers";
 
 import { OP_BRAND } from "./constant";
 import type { OpDescriptor } from "./types";
 
 /** Creates a branded descriptor. {@link defineSpec} wraps this with path checking. */
-export const makeOp = <M extends HttpMethod, P extends string>(
+export const makeOp = <
+  M extends HttpMethod,
+  P extends string,
+  C extends MediaType = MediaType,
+>(
   method: M,
   path: P,
-): OpDescriptor<M, P> =>
-  ({ method, path, [OP_BRAND]: true }) as OpDescriptor<M, P>;
+  contentType?: C,
+): OpDescriptor<M, P, C> =>
+  ({
+    method,
+    path,
+    // Absent rather than undefined, so a plain descriptor keeps its shape.
+    ...(contentType === undefined ? {} : { contentType }),
+    [OP_BRAND]: true,
+  }) as OpDescriptor<M, P, C>;
 
 /** Whether a value is a branded descriptor (a leaf, as opposed to a namespace). */
 export const isOp = (value: unknown): value is OpDescriptor =>

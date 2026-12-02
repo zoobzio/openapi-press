@@ -12,12 +12,13 @@ import type { AnyWrapper, Wrapper } from "@openapi-press/call";
 import type { PressError } from "@openapi-press/error";
 import { errorFromException, errorFromResponse } from "@openapi-press/error";
 import { extractParams, isOp } from "@openapi-press/spec";
-import type { HttpMethod, OpDescriptor } from "@openapi-press/spec";
+import type { HttpMethod, MediaType, OpDescriptor } from "@openapi-press/spec";
 import createOpenapiClient from "openapi-fetch";
 import type { Middleware } from "openapi-fetch";
 
 import { NOOP_LOGGER } from "./constant";
 import type { BoundFn, ClientConfig, Logger, PressOp, Runtime } from "./types";
+import { isMultipart, serializeBody } from "./util";
 
 /** The trailing options bag as seen at runtime (types are enforced at the edge). */
 interface RawOptions {
@@ -63,7 +64,11 @@ const makeRuntime = (config: ClientConfig): Runtime => {
   };
   client.use(middleware);
 
-  const method = (httpMethod: string, path: string): BoundFn => {
+  const method = (
+    httpMethod: string,
+    path: string,
+    contentType?: string,
+  ): BoundFn => {
     const paramNames = extractParams(path);
     return async (...args: unknown[]): Promise<unknown> => {
       const pathValues = args.slice(0, paramNames.length);
@@ -82,6 +87,7 @@ const makeRuntime = (config: ClientConfig): Runtime => {
         path,
         pathParams,
         options,
+        contentType,
       );
     };
   };
@@ -93,17 +99,21 @@ const makeRuntime = (config: ClientConfig): Runtime => {
  * Gives a descriptor the `.with` combinator. Wrappers are held outermost
  * first, so a later `.with` prepends: it wraps outside what is already there.
  */
-export const makePressOp = <M extends HttpMethod, P extends string>(
-  descriptor: OpDescriptor<M, P>,
+export const makePressOp = <
+  M extends HttpMethod,
+  P extends string,
+  C extends MediaType = MediaType,
+>(
+  descriptor: OpDescriptor<M, P, C>,
   wrappers: readonly AnyWrapper[] = [],
-): PressOp<M, P> =>
+): PressOp<M, P, object, C> =>
   ({
     // The spread carries the descriptor's brand along with its fields.
     ...descriptor,
     wrappers,
     with: (...added: AnyWrapper[]) =>
       makePressOp(descriptor, [...added, ...wrappers]),
-  }) as PressOp<M, P>;
+  }) as PressOp<M, P, object, C>;
 
 /** The wrappers a descriptor declares; none for a plain one. */
 const wrappersOf = (descriptor: OpDescriptor): readonly AnyWrapper[] =>
@@ -148,7 +158,7 @@ const bindTree = (
   for (const [key, value] of Object.entries(tree)) {
     if (isOp(value)) {
       out[key] = defineCall(
-        runtime.method(value.method, value.path),
+        runtime.method(value.method, value.path, value.contentType),
         { method: value.method, path: value.path },
         config,
         // A call's `.with` takes wrappers that require nothing; these were
@@ -170,6 +180,7 @@ const execute = async (
   path: string,
   pathParams: Record<string, unknown>,
   options: RawOptions,
+  contentType?: string,
 ): Promise<unknown> => {
   const init: Record<string, unknown> = {
     params:
@@ -177,9 +188,25 @@ const execute = async (
         ? { path: pathParams, query: options.query }
         : { path: pathParams },
   };
-  if (options.body !== undefined) init.body = options.body;
   if (options.signal) init.signal = options.signal;
   if (options.headers) init.headers = options.headers;
+  if (options.body !== undefined) {
+    init.body = options.body;
+    // An undeclared media type is left to openapi-fetch, which sends JSON.
+    if (contentType !== undefined) {
+      init.bodySerializer = (body: unknown) => serializeBody(body, contentType);
+      // A multipart body names its own boundary: fetch has to write that
+      // header itself. Everything else is labelled as declared, unless the
+      // caller labelled it first.
+      if (!isMultipart(contentType)) {
+        const headers = new Headers(options.headers);
+        if (!headers.has("Content-Type")) {
+          headers.set("Content-Type", contentType);
+        }
+        init.headers = headers;
+      }
+    }
+  }
 
   let error: PressError;
   try {

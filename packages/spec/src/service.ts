@@ -5,10 +5,11 @@
  * checked against the spec at the call site.
  */
 
-import type { SpecBuilder } from "./types";
+import type { HttpMethod, MediaType, SpecBuilder } from "./types";
 import { makeOp } from "./util";
 
 /** Binds a generated `paths` type and returns its descriptor factory. */
 export const defineSpec = <Paths extends object>(): SpecBuilder<Paths> => ({
-  op: (method, path) => makeOp(method, path),
+  op: ((method: HttpMethod, path: string, contentType?: MediaType) =>
+    makeOp(method, path, contentType)) as SpecBuilder<Paths>["op"],
 });

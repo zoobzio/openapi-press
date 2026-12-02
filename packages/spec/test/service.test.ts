@@ -21,6 +21,22 @@ describe("defineSpec", () => {
     >();
   });
 
+  it("declares the body's media type on the descriptor", () => {
+    const token = op("post", "/token", "application/x-www-form-urlencoded");
+    expect(token.contentType).toBe("application/x-www-form-urlencoded");
+    expectTypeOf(token).toEqualTypeOf<
+      OpDescriptor<"post", "/token", "application/x-www-form-urlencoded">
+    >();
+  });
+
+  it("constrains the media type to those the operation lists", () => {
+    void (() => op("put", "/users/{user_id}/avatar", "application/json"));
+    // @ts-expect-error — /token takes a URL-encoded form, not multipart
+    void (() => op("post", "/token", "multipart/form-data"));
+    // @ts-expect-error — the operation has no request body
+    void (() => op("get", "/users", "application/json"));
+  });
+
   it("constrains paths to those carrying the method", () => {
     // @ts-expect-error — /search declares no post operation
     void (() => op("post", "/search"));

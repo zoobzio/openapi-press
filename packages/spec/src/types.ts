@@ -25,13 +25,24 @@ export type {
   IsOperationRequestBodyOptional,
 } from "openapi-typescript-helpers";
 
-/** A declarative endpoint reference: an HTTP method paired with a path template. */
+/**
+ * A declarative endpoint reference: an HTTP method paired with a path
+ * template, and optionally the media type its request body is sent as.
+ *
+ * `C` is that media type. Left undeclared it stays the open {@link MediaType}
+ * and the body is JSON; declared, it selects one of the media types the
+ * operation's `requestBody` lists, which decides both the body's type and how
+ * a transport encodes it.
+ */
 export interface OpDescriptor<
   M extends HttpMethod = HttpMethod,
   P extends string = string,
+  C extends MediaType = MediaType,
 > {
   readonly method: M;
   readonly path: P;
+  /** The request body's media type, when the descriptor declares one. */
+  readonly contentType?: C;
 }
 
 /** The spec-bound descriptor factory produced by {@link defineSpec}. */
@@ -40,6 +51,16 @@ export interface SpecBuilder<Paths extends object> {
     method: M,
     path: P,
   ): OpDescriptor<M, P>;
+  /** Declares the request body's media type: one the operation lists. */
+  op<
+    M extends HttpMethod,
+    P extends PathsWithMethod<Paths, M> & string,
+    C extends BodyMediaType<Operation<Paths, M, P>>,
+  >(
+    method: M,
+    path: P,
+    contentType: C,
+  ): OpDescriptor<M, P, C>;
 }
 
 /**
@@ -105,6 +126,46 @@ export type QueryOption<Op> = Op extends { parameters: infer Params }
     : unknown
   : unknown;
 
+/** The `content` map of an operation's request body, keyed by media type. */
+export type BodyContent<Op> = Op extends { requestBody?: infer RB }
+  ? NonNullable<RB> extends { content: infer Content }
+    ? Content
+    : never
+  : never;
+
+/** The media types an operation's request body declares. */
+export type BodyMediaType<Op> = keyof BodyContent<Op> & MediaType;
+
+/** A multipart field's value: wherever the spec says string, a file may go. */
+type MultipartField<T> = T extends string
+  ? T | Blob
+  : T extends readonly (infer Item)[]
+    ? MultipartField<Item>[]
+    : T;
+
+/**
+ * What a caller passes for a body of media type `C` whose schema is `B`.
+ * openapi-typescript types binary fields as `string`, so a multipart body
+ * takes a `Blob` in any string field. Both form types also take the
+ * platform's own, already-encoded container.
+ */
+export type BodyInput<C, B> = C extends "multipart/form-data"
+  ? { [K in keyof B]: MultipartField<B[K]> } | FormData
+  : C extends "application/x-www-form-urlencoded"
+    ? B | URLSearchParams
+    : B;
+
+/**
+ * The body an operation takes, before optionality. With `C` left open it is
+ * every declared media type's schema at once; with `C` declared it is that
+ * media type's schema alone.
+ */
+type BodyOf<Op, C extends MediaType> = MediaType extends C
+  ? OperationRequestBodyContent<Op>
+  : C extends keyof BodyContent<Op>
+    ? BodyInput<C, BodyContent<Op>[C]>
+    : never;
+
 /**
  * The `body` fragment of an operation's input (omitted when no body). A
  * body-less operation is generated as `requestBody?: never`, which
@@ -112,9 +173,11 @@ export type QueryOption<Op> = Op extends { parameters: infer Params }
  * `never | undefined`, not `never` alone. An optional body's content type
  * also carries `| undefined`, which is stripped since the property's own
  * optionality already expresses it.
+ *
+ * `C` is the media type the descriptor declared, if it declared one.
  */
-export type BodyOption<Op> =
-  OperationRequestBodyContent<Op> extends infer B
+export type BodyOption<Op, C extends MediaType = MediaType> =
+  BodyOf<Op, C> extends infer B
     ? [B] extends [never | undefined]
       ? unknown
       : IsOperationRequestBodyOptional<Op> extends true
@@ -129,7 +192,8 @@ export type BodyOption<Op> =
  * identity, so the result carries only what applies. Layers composing call
  * signatures intersect their own concerns on top of this.
  */
-export type OpOptions<Op> = QueryOption<Op> & BodyOption<Op>;
+export type OpOptions<Op, C extends MediaType = MediaType> = QueryOption<Op> &
+  BodyOption<Op, C>;
 
 /** The success (2xx) JSON payload an operation resolves to. */
 export type OpData<Op> =
