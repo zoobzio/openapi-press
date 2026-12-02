@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { defineCall } from "../src/service";
-import type { Call } from "../src/types";
+import { defineCall, defineWrapper } from "../src/service";
+import type { Call, Wrapper } from "../src/types";
 import { META, trace } from "./fixture";
 
 describe("defineCall", () => {
@@ -49,5 +49,58 @@ describe("defineCall", () => {
       .with(trace("b", log));
     await call();
     expect(log).toEqual([">b", ">a", "<a", "<b"]);
+  });
+});
+
+describe("defineWrapper", () => {
+  interface Recorder {
+    record(entry: string): void;
+  }
+  const withRecord = defineWrapper<{ recorder: Recorder }>(
+    ["recorder"],
+    (next, meta, ctx) =>
+      async (...args) => {
+        ctx.recorder.record(`${meta.method} ${meta.path}`);
+        return next(...args);
+      },
+  );
+
+  it("tags the wrapper with the keys it requires", () => {
+    expect(withRecord.requires).toEqual(["recorder"]);
+    expectTypeOf(withRecord).toEqualTypeOf<Wrapper<{ recorder: Recorder }>>();
+  });
+
+  it("hands the wrapper the context the call was bound with", async () => {
+    const entries: string[] = [];
+    const recorder: Recorder = { record: (entry) => entries.push(entry) };
+    const call = defineCall(async () => "ok", META, { recorder }).with(
+      withRecord as never,
+    );
+    await expect(call()).resolves.toBe("ok");
+    expect(entries).toEqual(["get /users/{user_id}"]);
+  });
+
+  it("keeps the context across chained .with", async () => {
+    const entries: string[] = [];
+    const recorder: Recorder = { record: (entry) => entries.push(entry) };
+    const call = defineCall(async () => "ok", META, { recorder })
+      .with(trace("a", []))
+      .with(withRecord as never);
+    await call();
+    expect(entries).toHaveLength(1);
+  });
+
+  it("refuses to apply when the context lacks a required key", () => {
+    const call = defineCall(async () => "ok", META);
+    expect(() => call.with(withRecord as never)).toThrow(
+      'openapi-press: GET /users/{user_id} requires "recorder" in the client config.',
+    );
+  });
+
+  it("leaves the definition it was given untagged", () => {
+    const bare: Wrapper<{ recorder: Recorder }> = (next) => next;
+    const tagged = defineWrapper(["recorder"], bare);
+    expect(bare.requires).toBeUndefined();
+    expect(tagged.requires).toEqual(["recorder"]);
   });
 });

@@ -7,9 +7,11 @@
  *     const breaker = withCircuitBreaker();
  *     const getUser = client.users.get.with(retry, breaker);
  *
- * Stateful wrappers (dedupe, cache, circuit breaker) keep their state in the
- * factory's closure: one instance applied to several endpoints shares state
- * across them; calling the factory per endpoint isolates it.
+ * Dedupe and the circuit breaker keep their state in the factory's closure:
+ * one instance applied to several endpoints shares state across them; calling
+ * the factory per endpoint isolates it. Cache and reauth read what they need
+ * from the client's config unless handed it inline — see the requirement
+ * types in `types`.
  */
 
 import {
@@ -19,11 +21,17 @@ import {
 } from "@openapi-press/error";
 
 import { DEFAULT_CIRCUIT_BREAKER, DEFAULT_RETRY } from "./constant";
+import { defineWrapper } from "./service";
 import type {
+  CacheOptions,
+  CacheRequirement,
+  CacheStore,
   CallKey,
   CallMeta,
   CircuitBreakerPolicy,
   Handler,
+  ReauthRequirement,
+  Refresh,
   RetryPolicy,
   Wrapper,
 } from "./types";
@@ -94,52 +102,83 @@ export const withTimeout =
     });
 
 /**
- * Shares one in-flight promise among concurrent invocations with the same
- * key — identical calls made while one is running all settle with its result.
- * Once settled, the next invocation runs fresh.
+ * Shares one in-flight promise among identical concurrent invocations. Once
+ * the promise settles the entry is cleared, so results are never cached —
+ * only concurrent duplicates are folded into one.
+ *
+ * In-flight promises are kept per client: calls bound with the same config
+ * share them, calls from different clients never do. A wrapper declared once
+ * by an SDK therefore cannot hand one client's response to another.
  */
 export const withDedupe = (key: CallKey = callKey): Wrapper => {
-  const inflight = new Map<string, Promise<unknown>>();
+  const clients = new WeakMap<object, Map<string, Promise<unknown>>>();
   return <A extends unknown[], R>(
-      next: Handler<A, R>,
-      meta: CallMeta,
-    ): Handler<A, R> =>
-    (...args) => {
+    next: Handler<A, R>,
+    meta: CallMeta,
+    ctx: object,
+  ): Handler<A, R> => {
+    let inflight = clients.get(ctx);
+    if (inflight === undefined) {
+      inflight = new Map();
+      clients.set(ctx, inflight);
+    }
+    const pending = inflight;
+    return (...args) => {
       const k = key(meta, args);
-      const existing = inflight.get(k);
+      const existing = pending.get(k);
       if (existing !== undefined) return existing as Promise<R>;
       const promise = next(...args);
-      inflight.set(k, promise);
+      pending.set(k, promise);
       const clear = (): void => {
-        inflight.delete(k);
+        pending.delete(k);
       };
       promise.then(clear, clear);
       return promise;
     };
+  };
 };
 
 /**
  * Memoizes successful results for a time window, keyed per invocation.
  * Failures are never cached; an expired entry is refetched on the next call.
+ *
+ * With `options.store` the wrapper is self-contained. Without it the wrapper
+ * requires `cache` from the client's config, so whoever builds the client
+ * decides where results live and who shares them; `cache: false` there runs
+ * the call uncached.
  */
-export const withCache = (ttlMs: number, key: CallKey = callKey): Wrapper => {
-  const entries = new Map<string, { value: unknown; expires: number }>();
-  return <A extends unknown[], R>(
-      next: Handler<A, R>,
-      meta: CallMeta,
-    ): Handler<A, R> =>
-    async (...args) => {
+export function withCache(
+  ttlMs: number,
+  options: CacheOptions & { store: CacheStore },
+): Wrapper;
+export function withCache(
+  ttlMs: number,
+  options?: CacheOptions,
+): Wrapper<CacheRequirement>;
+export function withCache(
+  ttlMs: number,
+  options: CacheOptions = {},
+): Wrapper<CacheRequirement> {
+  const key = options.key ?? callKey;
+  const inline = options.store;
+  const wrapper = <A extends unknown[], R>(
+    next: Handler<A, R>,
+    meta: CallMeta,
+    ctx: Partial<CacheRequirement>,
+  ): Handler<A, R> => {
+    const store = inline ?? ctx.cache;
+    if (store === undefined || store === false) return next;
+    return async (...args) => {
       const k = key(meta, args);
-      const hit = entries.get(k);
-      if (hit !== undefined && hit.expires > Date.now()) {
-        return hit.value as R;
-      }
-      entries.delete(k);
+      const hit = await store.get(k);
+      if (hit !== undefined) return hit.value as R;
       const value = await next(...args);
-      entries.set(k, { value, expires: Date.now() + ttlMs });
+      await store.set(k, { value }, ttlMs);
       return value;
     };
-};
+  };
+  return inline === undefined ? defineWrapper(["cache"], wrapper) : wrapper;
+}
 
 /**
  * Fails fast once the endpoint keeps failing: after `failures` consecutive
@@ -215,18 +254,31 @@ export const withFallback =
  * credentials visible to the transport (a fetch reading a token store,
  * cookies, …) — the replay sends whatever the transport now resolves. A
  * second UnauthorizedError propagates.
+ *
+ * Given `refresh` the wrapper is self-contained. Without it the wrapper
+ * requires `refresh` from the client's config, so an SDK can demand
+ * re-authentication without knowing how its consumer restores credentials;
+ * `refresh: false` there lets 401s through.
  */
-export const withReauth =
-  (
-    refresh: (error: UnauthorizedError, meta: CallMeta) => void | Promise<void>,
-  ): Wrapper =>
-  (next, meta) =>
-  async (...args) => {
-    try {
-      return await next(...args);
-    } catch (error) {
-      if (!(error instanceof UnauthorizedError)) throw error;
-      await refresh(error, meta);
-      return next(...args);
-    }
+export function withReauth(refresh: Refresh): Wrapper;
+export function withReauth(): Wrapper<ReauthRequirement>;
+export function withReauth(inline?: Refresh): Wrapper<ReauthRequirement> {
+  const wrapper = <A extends unknown[], R>(
+    next: Handler<A, R>,
+    meta: CallMeta,
+    ctx: Partial<ReauthRequirement>,
+  ): Handler<A, R> => {
+    const refresh = inline ?? ctx.refresh;
+    if (refresh === undefined || refresh === false) return next;
+    return async (...args) => {
+      try {
+        return await next(...args);
+      } catch (error) {
+        if (!(error instanceof UnauthorizedError)) throw error;
+        await refresh(error, meta);
+        return next(...args);
+      }
+    };
   };
+  return inline === undefined ? defineWrapper(["refresh"], wrapper) : wrapper;
+}

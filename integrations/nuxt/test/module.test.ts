@@ -159,6 +159,7 @@ describe("module setup", () => {
     const contents = call.getContents();
     expect(contents).toContain('import type c0 from "/app/shared/api";');
     expect(contents).toContain('"api": ReturnType<typeof c0>;');
+    expect(contents).toContain('"api": Parameters<typeof c0>;');
     expect(contents).toContain(
       "export type PressClientName = keyof PressClients;",
     );

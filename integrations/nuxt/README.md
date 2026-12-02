@@ -80,6 +80,21 @@ export const useApi = () => usePress("api", { logger });
 Every call builds a fresh client (builds are cheap — wrap in your own
 composable if sharing matters, e.g. for stateful `.with` wrappers).
 
+When the registered Press requires something of its config — its SDK applied
+`withCache()`, `withReauth()`, or a custom wrapper with requirements — the
+config argument must supply it, and omitting it is a type error.
+
+The one exception is `cache`, which the module supplies: one store per client
+per request on the server, so a result is never served across users, and one
+per client for the life of the app in the browser. A Press that requires a
+cache works with a bare `usePress("api")`. Pass your own store to replace it,
+or `cache: false` to run uncached. Anything else — a `refresh` callback, a
+custom requirement — is the app's to supply:
+
+```ts
+export const useApi = () => usePress("api", { refresh });
+```
+
 ## API
 
 - `usePress(name, config?)` — auto-imported composable; builds the named
@@ -88,7 +103,8 @@ composable if sharing matters, e.g. for stateful `.with` wrappers).
 - `press.clients` (nuxt.config) —
   `Record<name, { client, host, prefix }>`: the Press module path, the
   upstream origin, and the proxy mount.
-- `#build/types/openapi-press` — generated `PressClients` / `PressClientName`.
+- `#build/types/openapi-press` — generated `PressClients` / `PressConfigs` /
+  `PressClientName`.
 - `@openapi-press/nuxt/types` — the contract types.
 - `@openapi-press/nuxt/config` — the `definePressConfig` identity helper.
 - `@openapi-press/nuxt/constant` — `KEY`, the module's config namespace.

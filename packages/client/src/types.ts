@@ -4,11 +4,18 @@
  * individual call and overrides it), observability hooks, and the
  * call-signature composition that turns spec descriptors into typed
  * {@link Call}s. Behavior — retry, timeouts, and whatever else — is not
- * configured here: endpoints are instrumented through their `.with`
- * combinator from `@openapi-press/call`.
+ * configured here: endpoints are instrumented through `.with`, on the
+ * descriptor by the SDK author ({@link PressOp}) or on the bound call by
+ * whoever uses it. What an author's wrappers need from the consumer becomes
+ * part of the config the client's factory demands ({@link Press}).
  */
 
-import type { Call } from "@openapi-press/call";
+import type {
+  AnyWrapper,
+  Call,
+  Requirements,
+  Wrapper,
+} from "@openapi-press/call";
 import type { PressError } from "@openapi-press/error";
 import type {
   OpData,
@@ -18,7 +25,7 @@ import type {
   PathArgs,
   PathParamNames,
   PathParamObject,
-  SpecBuilder,
+  PathsWithMethod,
 } from "@openapi-press/spec";
 import type { HttpMethod, RequiredKeysOf } from "openapi-typescript-helpers";
 
@@ -137,11 +144,69 @@ export interface Runtime {
   method(method: string, path: string): BoundFn;
 }
 
+/**
+ * A descriptor that carries instrumentation. `.with(...wrappers)` derives a
+ * new descriptor with the wrappers applied, by the same rules as a call's
+ * `.with`: listed wrappers apply outside-in, and a later `.with` wraps outside
+ * an earlier one. Whatever is declared here is bound into every client built
+ * from the descriptor, inside anything a consumer adds afterwards.
+ *
+ * `Req` accumulates what the wrappers require of the client's config.
+ */
+export interface PressOp<
+  M extends HttpMethod = HttpMethod,
+  P extends string = string,
+  Req extends object = object,
+> extends OpDescriptor<M, P> {
+  /** The declared wrappers, outermost first. */
+  readonly wrappers: readonly Wrapper<Req>[];
+  with<W extends AnyWrapper[]>(
+    ...wrappers: W
+  ): PressOp<M, P, Req & Requirements<W>>;
+}
+
+/** Collapses a union into the intersection of its members; `object` if empty. */
+type Intersect<U> = (U extends unknown ? (member: U) => void : never) extends (
+  member: infer I,
+) => void
+  ? I extends object
+    ? I
+    : object
+  : object;
+
+/**
+ * Everything a namespace tree's descriptors require of the client's config
+ * between them. Plain descriptors require nothing.
+ */
+export type TreeRequirements<T> = T extends {
+  readonly wrappers: readonly Wrapper<infer Req>[];
+}
+  ? Req
+  : T extends OpDescriptor
+    ? object
+    : T extends object
+      ? Intersect<{ [K in keyof T]: TreeRequirements<T[K]> }[keyof T]>
+      : object;
+
+/** The config a client with requirements `Req` is built from. */
+export type PressConfig<Req extends object = object> = object extends Req
+  ? ClientConfig
+  : ClientConfig & Req;
+
+/**
+ * The config argument as a tuple: omittable while nothing is required,
+ * mandatory once anything is.
+ */
+export type ConfigArg<Req extends object = object> =
+  RequiredKeysOf<Req> extends never
+    ? [config?: PressConfig<Req>]
+    : [config: PressConfig<Req>];
+
 /** The spec-bound client builder produced by {@link defineClient}. */
 export interface ClientBuilder<Paths extends object> {
   build<Tree extends object>(
     tree: Tree,
-    config?: ClientConfig,
+    ...config: ConfigArg<TreeRequirements<Tree>>
   ): Bound<Paths, Tree>;
 }
 
@@ -149,13 +214,24 @@ export interface ClientBuilder<Paths extends object> {
  * A client factory: minimal config in, usable client out. The unit an SDK
  * author exports and an integration consumes — the integration supplies the
  * environment-appropriate config; the factory owns everything else.
+ *
+ * `Req` is what the SDK's instrumentation requires of that config. A factory
+ * with requirements cannot be called without them: the argument stops being
+ * optional and each required key must be present.
  */
-export type Press<T> = (config?: ClientConfig) => T;
+export type Press<T, Req extends object = object> = (
+  ...config: ConfigArg<Req>
+) => T;
 
 /** The spec-bound authoring kit produced by {@link definePress}. */
 export interface PressBuilder<Paths extends object> {
-  /** Spec-checked descriptor factory (see `defineSpec`). */
-  op: SpecBuilder<Paths>["op"];
+  /** Spec-checked descriptor factory; the descriptor takes wrappers via `.with`. */
+  op<M extends HttpMethod, P extends PathsWithMethod<Paths, M> & string>(
+    method: M,
+    path: P,
+  ): PressOp<M, P>;
   /** Captures a namespace tree into a {@link Press}. */
-  client<Tree extends object>(tree: Tree): Press<Bound<Paths, Tree>>;
+  client<Tree extends object>(
+    tree: Tree,
+  ): Press<Bound<Paths, Tree>, TreeRequirements<Tree>>;
 }

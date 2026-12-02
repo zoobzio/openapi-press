@@ -68,8 +68,27 @@ const retry = withRetry();
 const getUser = api.users.get.with(retry, withTimeout(5000));
 ```
 
+An SDK that wants to enforce behavior declares it on the descriptor instead.
+It is bound into every client built from the Press, and anything it needs
+from the consumer becomes part of the config the Press demands — missing it
+is a compile error and a throw on construction, not a surprise at request
+time:
+
+```ts
+export const createApi = client({
+  users: {
+    list: op("get", "/users").with(withRetry(), withCache(30_000)),
+    get: op("get", "/users/{user_id}").with(withReauth()),
+  },
+});
+
+createApi({ baseUrl }); // error: cache and refresh are required
+createApi({ baseUrl, cache: memoryCache(), refresh });
+```
+
 Wrappers compose positionally and extending the vocabulary is just writing a
-function — see [`@openapi-press/call`](packages/call/README.md).
+function — see [`@openapi-press/call`](packages/call/README.md) and
+[`@openapi-press/client`](packages/client/README.md).
 
 ## Packages
 

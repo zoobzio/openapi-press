@@ -1,8 +1,16 @@
 import type { ClientConfig } from "openapi-press";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { mergeConfig, resolveConfig } from "../../src/runtime/util";
-import { useRequestHeaders, useRuntimeConfig } from "../stubs/imports";
+import {
+  mergeConfig,
+  resolveCache,
+  resolveConfig,
+} from "../../src/runtime/util";
+import {
+  useRequestEvent,
+  useRequestHeaders,
+  useRuntimeConfig,
+} from "../stubs/imports";
 
 /** Flip the build-time `import.meta.server` flag the config resolution branches on. */
 const asServer = (server: boolean): void => {
@@ -12,6 +20,7 @@ const asServer = (server: boolean): void => {
 beforeEach(() => {
   useRuntimeConfig.mockReset();
   useRequestHeaders.mockReset();
+  useRequestEvent.mockReset();
   asServer(false);
 });
 
@@ -27,7 +36,7 @@ describe("resolveConfig", () => {
     useRuntimeConfig.mockReturnValue({
       public: { press: { clients: { api: { prefix: "/api/core" } } } },
     });
-    expect(resolveConfig("api")).toEqual({ baseUrl: "/api/core" });
+    expect(resolveConfig("api")).toMatchObject({ baseUrl: "/api/core" });
   });
 
   describe("on the server", () => {
@@ -52,7 +61,7 @@ describe("resolveConfig", () => {
         cookie: "sid=1",
         authorization: "Bearer t",
       });
-      expect(resolveConfig("api")).toEqual({
+      expect(resolveConfig("api")).toMatchObject({
         baseUrl: "https://api.internal",
         headers: { cookie: "sid=1", authorization: "Bearer t" },
       });
@@ -67,11 +76,43 @@ describe("resolveConfig", () => {
         cookie: "sid=1",
         authorization: undefined,
       });
-      expect(resolveConfig("api")).toEqual({
+      expect(resolveConfig("api")).toMatchObject({
         baseUrl: "https://api.internal",
         headers: { cookie: "sid=1" },
       });
     });
+  });
+});
+
+describe("resolveCache", () => {
+  it("keeps one store per client for the app in the browser", () => {
+    expect(resolveCache("api")).toBe(resolveCache("api"));
+    expect(resolveCache("api")).not.toBe(resolveCache("other"));
+  });
+
+  it("keeps one store per client per request on the server", () => {
+    asServer(true);
+    const first = {};
+    const second = {};
+    useRequestEvent.mockReturnValue(first);
+    const a = resolveCache("api");
+    expect(resolveCache("api")).toBe(a);
+    expect(resolveCache("other")).not.toBe(a);
+    useRequestEvent.mockReturnValue(second);
+    expect(resolveCache("api")).not.toBe(a);
+  });
+
+  it("never reuses a store on the server outside a request", () => {
+    asServer(true);
+    useRequestEvent.mockReturnValue(undefined);
+    expect(resolveCache("api")).not.toBe(resolveCache("api"));
+  });
+
+  it("is part of the resolved environment config", () => {
+    useRuntimeConfig.mockReturnValue({
+      public: { press: { clients: { api: { prefix: "/api/core" } } } },
+    });
+    expect(resolveConfig("api").cache).toBe(resolveCache("api"));
   });
 });
 

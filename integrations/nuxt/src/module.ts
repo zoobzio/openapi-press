@@ -147,7 +147,11 @@ const module: NuxtModule<NuxtPressConfig> = defineNuxtModule<NuxtPressConfig>({
 
     /*
      * The type manifest: each client's built type is derived from its
-     * Press's return type, keyed by name for the composable's lookup.
+     * Press's return type, and the config it must be built with from its
+     * Press's parameters — both keyed by name for the composable's lookup.
+     * The parameters are kept as a tuple so a Press with requirements makes
+     * `usePress`'s config argument mandatory, and one without leaves it
+     * optional.
      */
     addTypeTemplate({
       filename: "types/openapi-press.d.ts",
@@ -162,6 +166,12 @@ const module: NuxtModule<NuxtPressConfig> = defineNuxtModule<NuxtPressConfig>({
             .map(
               (entry, i) =>
                 `${JSON.stringify(entry.name)}: ReturnType<typeof c${i}>;`,
+            )
+            .join(" ")} }`,
+          `export interface PressConfigs { ${entries
+            .map(
+              (entry, i) =>
+                `${JSON.stringify(entry.name)}: Parameters<typeof c${i}>;`,
             )
             .join(" ")} }`,
           `export type PressClientName = keyof PressClients;`,

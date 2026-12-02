@@ -13,9 +13,19 @@ success payload type. Errors are never returned: every failure throws from
 the `@openapi-press/error` hierarchy.
 
 The client stays focused on wiring: each invocation is a single transport
-attempt, observed by the hooks. Behavior — retry, timeouts, whatever an SDK
-author decides an endpoint needs — is applied per endpoint through the
-call's `.with` combinator; nothing is instrumented by default.
+attempt, observed by the hooks. Behavior — retry, timeouts, whatever an
+endpoint needs — is applied through `.with`; nothing is instrumented by
+default. There are two places to apply it:
+
+- **On the descriptor**, by the SDK author: `op(...).with(...)`. It is bound
+  into every client built from the Press, and consumers cannot remove it.
+- **On the bound call**, by whoever uses the client: `api.users.get.with(...)`.
+  It lands outside whatever the author declared.
+
+When an author's wrappers require something of the config — a cache store, a
+refresh callback — the Press demands it: the config argument becomes
+mandatory, a missing key is a compile error, and building the client without
+it throws, naming each missing key and the endpoints that need it.
 
 Configuration is two-tier. `ClientConfig` applies to every call a client
 makes (base URL, fetch, headers, logger, hooks, error mapping); `CallConfig`
@@ -43,6 +53,36 @@ const api = createApi({ baseUrl: "https://api.example.com" });
 const user = await api.users.get("user-123");
 ```
 
+An SDK that enforces behavior declares it on its descriptors:
+
+```ts
+import { withCache, withReauth, withRetry } from "@openapi-press/call";
+
+const retry = withRetry();
+
+export const createApi = client({
+  users: {
+    list: op("get", "/users").with(retry, withCache(30_000)),
+    get: op("get", "/users/{user_id}").with(withReauth(), retry),
+  },
+});
+
+createApi({ baseUrl }); // compile error, and throws: cache, refresh missing
+
+const api = createApi({
+  baseUrl,
+  cache: memoryCache(),
+  refresh: () => tokenStore.refresh(),
+});
+
+// Running without a piece is the consumer's explicit choice, never a default.
+const uncached = createApi({ baseUrl, cache: false, refresh });
+```
+
+A consumer's own `.with` wraps outside the author's, so stacking the same
+behavior multiplies it: a consumer `withRetry` over an author `withRetry`
+retries each of the author's sequences.
+
 The lower-level pieces remain available when a Press is not the right shape:
 `defineSpec` + `defineClient().build(tree, config)` compose the same client
 step by step, and endpoints can be instrumented per call site:
@@ -57,13 +97,20 @@ const getUser = api.users.get.with(retry, withTimeout(5000));
 ## API
 
 - `definePress<Paths>()` — the authoring kit: `op` for spec-checked
-  descriptors, `client(tree)` to capture a tree into a `Press<T>` — the
-  config-accepting client factory integrations consume.
+  descriptors that take wrappers through `.with`, `client(tree)` to capture a
+  tree into a `Press<T, Req>` — the config-accepting client factory
+  integrations consume.
 - `defineClient<Paths>()` — binds a generated `paths` type; returns a
   `ClientBuilder` whose `build(tree, config?)` turns a descriptor tree into a
   typed client.
 - `makeClient(tree, config?)` — binds a descriptor tree without the typed
-  layer; the machine-facing counterpart to `defineClient`.
+  layer; the machine-facing counterpart to `defineClient`. Throws when the
+  tree's wrappers require config that is missing.
+- `makePressOp(descriptor)` — gives a plain descriptor the `.with`
+  combinator.
+- `PressOp<M, P, Req>` / `TreeRequirements<Tree>` / `PressConfig<Req>` /
+  `ConfigArg<Req>` — the requirement plumbing between descriptors and the
+  Press.
 - `ClientConfig` / `CallConfig` — the two configuration tiers.
 - `Hooks` — observe-only lifecycle hooks, firing around each transport
   attempt with the real `Request`/`Response`.

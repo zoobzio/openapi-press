@@ -18,6 +18,7 @@ import {
   withRetry,
   withTimeout,
 } from "../src/wrapper";
+import { memoryCache } from "../src/util";
 import { META, flaky } from "./fixture";
 
 const sleep = (ms: number): Promise<void> =>
@@ -173,10 +174,45 @@ describe("withDedupe", () => {
   });
 });
 
+describe("withDedupe across clients", () => {
+  const slow = (): { handler: () => Promise<number>; calls: () => number } => {
+    let count = 0;
+    return {
+      handler: async () => {
+        count++;
+        await sleep(10);
+        return count;
+      },
+      calls: () => count,
+    };
+  };
+
+  it("folds duplicates from calls bound with the same config", async () => {
+    const dedupe = withDedupe();
+    const config = {};
+    const { handler, calls } = slow();
+    const a = defineCall(handler, META, config).with(dedupe);
+    const b = defineCall(handler, META, config).with(dedupe);
+    await Promise.all([a(), b()]);
+    expect(calls()).toBe(1);
+  });
+
+  it("never shares a promise between calls bound with different configs", async () => {
+    const dedupe = withDedupe();
+    const { handler, calls } = slow();
+    const a = defineCall(handler, META, {}).with(dedupe);
+    const b = defineCall(handler, META, {}).with(dedupe);
+    await Promise.all([a(), b()]);
+    expect(calls()).toBe(2);
+  });
+});
+
 describe("withCache", () => {
   it("returns the cached result within the window", async () => {
     let calls = 0;
-    const call = defineCall(async () => ++calls, META).with(withCache(1000));
+    const call = defineCall(async () => ++calls, META).with(
+      withCache(1000, { store: memoryCache() }),
+    );
     await expect(call()).resolves.toBe(1);
     await expect(call()).resolves.toBe(1);
     expect(calls).toBe(1);
@@ -184,7 +220,7 @@ describe("withCache", () => {
 
   it("keys entries per invocation args", async () => {
     const call = defineCall(async (id: string) => `v:${id}`, META).with(
-      withCache(1000),
+      withCache(1000, { store: memoryCache() }),
     );
     await expect(call("a")).resolves.toBe("v:a");
     await expect(call("b")).resolves.toBe("v:b");
@@ -192,7 +228,9 @@ describe("withCache", () => {
 
   it("refetches once the window passes", async () => {
     let calls = 0;
-    const call = defineCall(async () => ++calls, META).with(withCache(20));
+    const call = defineCall(async () => ++calls, META).with(
+      withCache(20, { store: memoryCache() }),
+    );
     await expect(call()).resolves.toBe(1);
     await sleep(30);
     await expect(call()).resolves.toBe(2);
@@ -204,9 +242,93 @@ describe("withCache", () => {
       calls++;
       if (calls === 1) throw serverError();
       return "ok";
-    }, META).with(withCache(1000));
+    }, META).with(withCache(1000, { store: memoryCache() }));
     await expect(call()).rejects.toBeInstanceOf(ServerError);
     await expect(call()).resolves.toBe("ok");
+  });
+});
+
+describe("withCache from client config", () => {
+  it("requires `cache` and caches in the store the config supplies", async () => {
+    const wrapper = withCache(1000);
+    expect(wrapper.requires).toEqual(["cache"]);
+    let calls = 0;
+    const call = defineCall(async () => ++calls, META, {
+      cache: memoryCache(),
+    }).with(wrapper as never);
+    await expect(call()).resolves.toBe(1);
+    await expect(call()).resolves.toBe(1);
+  });
+
+  it("shares results between calls bound with the same store", async () => {
+    const cache = memoryCache();
+    const wrapper = withCache(1000);
+    let calls = 0;
+    const handler = async (): Promise<number> => ++calls;
+    const a = defineCall(handler, META, { cache }).with(wrapper as never);
+    const b = defineCall(handler, META, { cache }).with(wrapper as never);
+    await expect(a()).resolves.toBe(1);
+    await expect(b()).resolves.toBe(1);
+  });
+
+  it("isolates calls bound with different stores", async () => {
+    const wrapper = withCache(1000);
+    let calls = 0;
+    const handler = async (): Promise<number> => ++calls;
+    const a = defineCall(handler, META, { cache: memoryCache() }).with(
+      wrapper as never,
+    );
+    const b = defineCall(handler, META, { cache: memoryCache() }).with(
+      wrapper as never,
+    );
+    await expect(a()).resolves.toBe(1);
+    await expect(b()).resolves.toBe(2);
+  });
+
+  it("runs uncached when the config opts out with false", async () => {
+    let calls = 0;
+    const call = defineCall(async () => ++calls, META, { cache: false }).with(
+      withCache(1000) as never,
+    );
+    await expect(call()).resolves.toBe(1);
+    await expect(call()).resolves.toBe(2);
+  });
+
+  it("caches an undefined result rather than treating it as a miss", async () => {
+    let calls = 0;
+    const call = defineCall(async () => {
+      calls++;
+      return undefined;
+    }, META).with(withCache(1000, { store: memoryCache() }));
+    await call();
+    await call();
+    expect(calls).toBe(1);
+  });
+
+  it("awaits an async store", async () => {
+    const entries = new Map<string, { value: unknown }>();
+    let calls = 0;
+    const call = defineCall(async () => ++calls, META).with(
+      withCache(1000, {
+        store: {
+          get: async (key) => entries.get(key),
+          set: async (key, entry) => {
+            entries.set(key, entry);
+          },
+        },
+      }),
+    );
+    await expect(call()).resolves.toBe(1);
+    await expect(call()).resolves.toBe(1);
+  });
+
+  it("honors a custom key", async () => {
+    let calls = 0;
+    const call = defineCall(async (_id: string) => ++calls, META).with(
+      withCache(1000, { store: memoryCache(), key: () => "same" }),
+    );
+    await expect(call("a")).resolves.toBe(1);
+    await expect(call("b")).resolves.toBe(1);
   });
 });
 
@@ -358,5 +480,53 @@ describe("withReauth", () => {
       }),
     );
     await expect(call()).rejects.toThrow("refresh failed");
+  });
+});
+
+describe("withReauth from client config", () => {
+  const unauthorized = (): UnauthorizedError =>
+    new UnauthorizedError({
+      status: 401,
+      code: "HTTP_401",
+      message: "expired",
+      method: META.method,
+      path: META.path,
+    });
+
+  it("requires `refresh` and replays through the one the config supplies", async () => {
+    const wrapper = withReauth();
+    expect(wrapper.requires).toEqual(["refresh"]);
+    let token = "stale";
+    const call = defineCall(
+      async () => {
+        if (token !== "fresh") throw unauthorized();
+        return "ok";
+      },
+      META,
+      {
+        refresh: () => {
+          token = "fresh";
+        },
+      },
+    ).with(wrapper as never);
+    await expect(call()).resolves.toBe("ok");
+  });
+
+  it("lets 401s through when the config opts out with false", async () => {
+    let calls = 0;
+    const call = defineCall(
+      async () => {
+        calls++;
+        throw unauthorized();
+      },
+      META,
+      { refresh: false },
+    ).with(withReauth() as never);
+    await expect(call()).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(calls).toBe(1);
+  });
+
+  it("declares no requirement when handed its refresh inline", () => {
+    expect(withReauth(() => {}).requires).toBeUndefined();
   });
 });

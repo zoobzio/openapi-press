@@ -12,3 +12,5 @@ export declare const useRuntimeConfig: (event?: unknown) => {
 export declare const useRequestHeaders: (
   include?: string[],
 ) => Record<string, string | undefined>;
+
+export declare const useRequestEvent: () => object | undefined;

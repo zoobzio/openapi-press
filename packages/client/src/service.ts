@@ -8,21 +8,23 @@
 
 import { defineSpec } from "@openapi-press/spec";
 
-import { makeClient } from "./factory";
-import type { Bound, ClientBuilder, PressBuilder } from "./types";
+import { makeClient, makePressOp } from "./factory";
+import type { Bound, ClientBuilder, ClientConfig, PressBuilder } from "./types";
 
 /** Binds a generated `paths` type and returns its client builder. */
 export const defineClient = <Paths extends object>(): ClientBuilder<Paths> => ({
-  build: (tree, config) =>
+  build: (tree, ...[config]: [ClientConfig?]) =>
     makeClient(tree, config) as Bound<Paths, typeof tree>,
 });
 
-/** Binds a generated `paths` type and returns its authoring kit. */
+/** Binds a generated `paths` type and returns the SDK authoring kit. */
 export const definePress = <Paths extends object>(): PressBuilder<Paths> => {
   const { op } = defineSpec<Paths>();
-  const { build } = defineClient<Paths>();
   return {
-    op,
-    client: (tree) => (config) => build(tree, config),
+    op: (method, path) => makePressOp(op(method, path)),
+    client:
+      (tree) =>
+      (...[config]: [ClientConfig?]) =>
+        makeClient(tree, config) as Bound<Paths, typeof tree>,
   };
 };

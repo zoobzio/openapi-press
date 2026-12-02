@@ -1,7 +1,20 @@
-import { describe, expectTypeOf, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { defineCall } from "../src/service";
-import type { Call, CallKey, CallMeta, Handler, Wrapper } from "../src/types";
+import type {
+  AnyWrapper,
+  CacheRequirement,
+  Call,
+  CallKey,
+  CallMeta,
+  Handler,
+  ReauthRequirement,
+  RequirementOf,
+  Requirements,
+  Wrapper,
+} from "../src/types";
+import { memoryCache } from "../src/util";
+import { withCache, withReauth, withRetry } from "../src/wrapper";
 
 describe("Handler", () => {
   it("is a variadic async function over its argument tuple", () => {
@@ -14,11 +27,52 @@ describe("Handler", () => {
 describe("Wrapper", () => {
   it("preserves the handler signature it transforms", () => {
     const identity: Wrapper = (next) => next;
-    const wrapped = identity<[string], number>(async (s) => s.length, {
-      method: "get",
-      path: "/",
-    });
+    const wrapped = identity<[string], number>(
+      async (s) => s.length,
+      { method: "get", path: "/" },
+      {},
+    );
     expectTypeOf(wrapped).toEqualTypeOf<Handler<[string], number>>();
+  });
+});
+
+describe("Wrapper requirements", () => {
+  it("lets a wrapper that needs less stand in for one that needs more", () => {
+    expectTypeOf<Wrapper>().toMatchTypeOf<Wrapper<CacheRequirement>>();
+    expectTypeOf<Wrapper<CacheRequirement>>().not.toMatchTypeOf<Wrapper>();
+    expectTypeOf<Wrapper<CacheRequirement>>().toMatchTypeOf<AnyWrapper>();
+  });
+
+  it("reads a wrapper's requirement back off its type", () => {
+    expectTypeOf<RequirementOf<Wrapper>>().toEqualTypeOf<object>();
+    expectTypeOf<
+      RequirementOf<Wrapper<CacheRequirement>>
+    >().toEqualTypeOf<CacheRequirement>();
+  });
+
+  it("intersects the requirements of a wrapper list", () => {
+    expectTypeOf<Requirements<[Wrapper, Wrapper]>>().toEqualTypeOf<object>();
+    expectTypeOf<
+      Requirements<
+        [Wrapper<CacheRequirement>, Wrapper, Wrapper<ReauthRequirement>]
+      >
+    >().toEqualTypeOf<object & CacheRequirement & ReauthRequirement>();
+  });
+
+  it("makes the shipped wrappers require only what they are not given", () => {
+    expectTypeOf(withRetry()).toEqualTypeOf<Wrapper>();
+    expectTypeOf(withCache(1000)).toEqualTypeOf<Wrapper<CacheRequirement>>();
+    expectTypeOf(
+      withCache(1000, { store: memoryCache() }),
+    ).toEqualTypeOf<Wrapper>();
+    expectTypeOf(withReauth()).toEqualTypeOf<Wrapper<ReauthRequirement>>();
+    expectTypeOf(withReauth(() => {})).toEqualTypeOf<Wrapper>();
+  });
+
+  it("keeps wrappers with requirements off a bound call's .with", () => {
+    const call = defineCall(async () => "ok", { method: "get", path: "/" });
+    // @ts-expect-error -- the call cannot vouch for a config it never saw
+    expect(() => call.with(withCache(1000))).toThrow();
   });
 });
 
