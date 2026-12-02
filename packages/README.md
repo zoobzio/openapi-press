@@ -1,7 +1,7 @@
 # packages/
 
 The openapi-press library itself. Each package here is publishable, ESM-only, and
-built with unbuild to its own `.dist`.
+built with obuild to its own `.dist`.
 
 | Package                 | Purpose                                                                       |
 | ----------------------- | ----------------------------------------------------------------------------- |

@@ -9,26 +9,26 @@
   },
   "type": "module",
   "main": "./.dist/module.mjs",
-  "types": "./.dist/module.d.ts",
+  "types": "./.dist/module.d.mts",
   "exports": {
     ".": {
-      "types": "./.dist/module.d.ts",
+      "types": "./.dist/module.d.mts",
       "import": "./.dist/module.mjs"
     },
     "./config": {
-      "types": "./.dist/config.d.ts",
+      "types": "./.dist/config.d.mts",
       "import": "./.dist/config.mjs"
     },
     "./constant": {
-      "types": "./.dist/constant.d.ts",
+      "types": "./.dist/constant.d.mts",
       "import": "./.dist/constant.mjs"
     },
     "./types": {
-      "types": "./.dist/types.d.ts",
+      "types": "./.dist/types.d.mts",
       "import": "./.dist/types.mjs"
     },
     "./util": {
-      "types": "./.dist/util.d.ts",
+      "types": "./.dist/util.d.mts",
       "import": "./.dist/util.mjs"
     }
   },
@@ -36,21 +36,22 @@
     ".dist"
   ],
   "scripts": {
-    "build": "unbuild",
-    "stub": "unbuild --stub",
-    "lint": "eslint .",
+    "build": "obuild",
+    "stub": "obuild --stub",
+    "lint": "oxlint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@nuxt/kit": "^4.4.6",
-    "h3": "^1.15.11",
+    "@nuxt/kit": "catalog:",
+    "h3": "catalog:",
     "openapi-press": "workspace:*"
   },
   "devDependencies": {
-    "@nuxt/nitro-server": "^4.4.6",
-    "@nuxt/schema": "^4.4.6",
-    "@types/node": "^25.9.1",
-    "nuxt": "^4.4.6"
+    "@nuxt/nitro-server": "catalog:",
+    "@nuxt/schema": "catalog:",
+    "@types/node": "catalog:",
+    "nuxt": "catalog:",
+    "typescript": "catalog:"
   }
 }

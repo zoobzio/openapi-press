@@ -17,7 +17,7 @@ help: ## List available targets
 install: ## Install workspace dependencies
 	pnpm install
 
-stub: ## Link packages to source for dev (jiti stubs, preserves live types)
+stub: ## Link packages to source for dev (obuild stubs re-exporting src)
 	pnpm stub
 
 build: ## Build every package to its .dist
@@ -32,13 +32,13 @@ typecheck: ## Type-check every package and example
 test: ## Run the test suite
 	pnpm test
 
-lint: ## Lint with eslint
+lint: ## Lint with oxlint
 	pnpm lint
 
-format: ## Format the repo with prettier
+format: ## Format the repo with oxfmt
 	pnpm format
 
-inspect: ## Check formatting without writing (prettier --check)
+inspect: ## Check formatting without writing (oxfmt --check)
 	pnpm inspect
 
 clean: ## Remove build output and example caches (.dist, .coverage, .nuxt)

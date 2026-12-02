@@ -153,7 +153,8 @@ describe("module setup", () => {
   it("writes the client-type manifest deriving PressClients from each factory", async () => {
     await setup(options, makeNuxt());
     const call = kit.addTypeTemplate.mock.calls[0]?.[0] as
-      { filename: string; getContents: () => string } | undefined;
+      | { filename: string; getContents: () => string }
+      | undefined;
     if (!call) throw new Error("type template was not registered");
     expect(call.filename).toBe("types/openapi-press.d.ts");
     const contents = call.getContents();

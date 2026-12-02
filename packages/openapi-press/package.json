@@ -9,14 +9,14 @@
   },
   "type": "module",
   "main": "./.dist/index.mjs",
-  "types": "./.dist/index.d.ts",
+  "types": "./.dist/index.d.mts",
   "exports": {
     ".": {
-      "types": "./.dist/index.d.ts",
+      "types": "./.dist/index.d.mts",
       "import": "./.dist/index.mjs"
     },
     "./error": {
-      "types": "./.dist/error.d.ts",
+      "types": "./.dist/error.d.mts",
       "import": "./.dist/error.mjs"
     }
   },
@@ -24,9 +24,9 @@
     ".dist"
   ],
   "scripts": {
-    "build": "unbuild",
-    "stub": "unbuild --stub",
-    "lint": "eslint .",
+    "build": "obuild",
+    "stub": "obuild --stub",
+    "lint": "oxlint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
