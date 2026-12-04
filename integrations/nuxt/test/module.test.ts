@@ -166,6 +166,16 @@ describe("module setup", () => {
     );
   });
 
+  it("leaves the runtime-config types to nuxt", async () => {
+    await setup(options, makeNuxt());
+    const call = kit.addTypeTemplate.mock.calls[0]?.[0] as
+      | { getContents: () => string }
+      | undefined;
+    if (!call) throw new Error("type template was not registered");
+    // Augmenting `nuxt/schema` here turns an app's other keys to `unknown`.
+    expect(call.getContents()).not.toContain("declare module");
+  });
+
   it("no-ops the client wiring when no clients are configured", async () => {
     const nuxt = makeNuxt();
     await setup({}, nuxt);

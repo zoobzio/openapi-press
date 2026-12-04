@@ -152,6 +152,11 @@ const module: NuxtModule<NuxtPressConfig> = defineNuxtModule<NuxtPressConfig>({
      * The parameters are kept as a tuple so a Press with requirements makes
      * `usePress`'s config argument mandatory, and one without leaves it
      * optional.
+     *
+     * The runtime-config planes are deliberately not declared here. Nuxt
+     * types them from the values set above, and a second `nuxt/schema`
+     * augmentation makes its `RuntimeConfig` interfaces recursive base
+     * types, which drops every other key an app declares to `unknown`.
      */
     addTypeTemplate({
       filename: "types/openapi-press.d.ts",
@@ -175,7 +180,6 @@ const module: NuxtModule<NuxtPressConfig> = defineNuxtModule<NuxtPressConfig>({
             )
             .join(" ")} }`,
           `export type PressClientName = keyof PressClients;`,
-          `declare module "nuxt/schema" { interface RuntimeConfig { ${KEY}: { clients: Record<PressClientName, { host: string }> } } interface PublicRuntimeConfig { ${KEY}: { clients: Record<PressClientName, { prefix: string }> } } }`,
           `export {};`,
         ].join("\n"),
     });
